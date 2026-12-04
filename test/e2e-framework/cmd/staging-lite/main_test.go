@@ -7,10 +7,13 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	helminstaller "github.com/DataDog/datadog-agent/test/e2e-framework/testing/installers/kubernetes/helm"
 )
 
 func TestAgentClusterName(t *testing.T) {
@@ -162,5 +165,21 @@ func TestDeployChecksValuesBeforeBuilding(t *testing.T) {
 	_, err := deploy(&sandboxEnv{}, deployFlags{installer: installerHelm, values: t.TempDir() + "/missing.yaml"})
 	if assert.Error(t, err) {
 		assert.NotContains(t, err.Error(), "building the local Agent image")
+	}
+}
+
+// An overlay adding a variable to the node Agent keeps the DogStatsD stream socket the workloads send to.
+func TestOverlayEnvKeepsTheStreamSocket(t *testing.T) {
+	values := map[string]any{"agents": map[string]any{"containers": map[string]any{"agent": map[string]any{"env": dogstatsdStreamEnv()}}}}
+	helminstaller.MergeValues(values, map[string]any{"agents": map[string]any{"containers": map[string]any{"agent": map[string]any{
+		"env": []any{map[string]any{"name": "DD_LOG_LEVEL", "value": "debug"}},
+	}}}})
+	env := values["agents"].(map[string]any)["containers"].(map[string]any)["agent"].(map[string]any)["env"].([]any)
+	var names []string
+	for _, e := range env {
+		names = append(names, e.(map[string]any)["name"].(string))
+	}
+	if !slices.Contains(names, "DD_DOGSTATSD_STREAM_SOCKET") || !slices.Contains(names, "DD_LOG_LEVEL") {
+		t.Fatalf("env lost a variable: %v", names)
 	}
 }
